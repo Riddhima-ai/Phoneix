@@ -1,0 +1,80 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid;
+      allow delete: if false;
+    }
+
+    match /waste_listings/{listingId} {
+      allow read: if true;
+      allow create: if signedIn()
+        && request.resource.data.ownerId == request.auth.uid;
+      allow update, delete: if signedIn()
+        && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /buyers/{buyerId} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.buyerId == request.auth.uid;
+      allow update, delete: if signedIn() && resource.data.buyerId == request.auth.uid;
+    }
+
+    match /transactions/{transactionId} {
+      allow read: if signedIn()
+        && (resource.data.sellerId == request.auth.uid
+            || resource.data.buyerId == request.auth.uid);
+      allow create: if signedIn()
+        && request.resource.data.buyerId == request.auth.uid
+        && exists(/databases/$(database)/documents/waste_listings/$(request.resource.data.listingId))
+        && get(/databases/$(database)/documents/waste_listings/$(request.resource.data.listingId)).data.ownerId
+            == request.resource.data.sellerId
+        && request.resource.data.quantity > 0
+        && request.resource.data.quantity <= get(/databases/$(database)/documents/waste_listings/$(request.resource.data.listingId)).data.quantity;
+      allow update: if signedIn()
+        && (resource.data.sellerId == request.auth.uid
+            || resource.data.buyerId == request.auth.uid)
+        && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'updatedAt', 'timeline'])
+        && request.resource.data.timeline.size() == resource.data.timeline.size() + 1
+        && request.resource.data.timeline[request.resource.data.timeline.size() - 1].status
+            == request.resource.data.status
+        && ((resource.data.status == 'Pending'
+              && request.resource.data.status in ['Accepted', 'Rejected', 'Cancelled'])
+            || (resource.data.status == 'Accepted'
+              && request.resource.data.status in ['Processing', 'Cancelled'])
+            || (resource.data.status == 'Processing'
+              && request.resource.data.status in ['In Transit', 'Cancelled'])
+            || (resource.data.status == 'In Transit'
+              && request.resource.data.status == 'Completed'));
+      allow delete: if false;
+    }
+
+    match /transformation_analyses/{analysisId} {
+      allow read: if signedIn() && resource.data.ownerId == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.ownerId == request.auth.uid;
+      allow update: if signedIn()
+        && resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerId == resource.data.ownerId;
+      allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /impact_records/{recordId} {
+      allow read: if signedIn()
+        && resource.data.ownerId == request.auth.uid;
+      allow create: if signedIn()
+        && request.resource.data.ownerId == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /saved_listings/{uid}/items/{listingId} {
+      allow read, create, update, delete: if signedIn()
+        && request.auth.uid == uid;
+    }
+  }
+}
